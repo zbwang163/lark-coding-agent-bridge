@@ -3,6 +3,13 @@ import type { ClaudePermissionMode, CodexSandboxMode } from '../config/permissio
 
 export type { ClaudePermissionMode } from '../config/permissions';
 
+export interface CodexRunSummary {
+  toolCalls: number;
+  durationMs: number;
+  model?: string;
+  reasoningEffort?: string;
+}
+
 export type AgentEvent =
   | { type: 'system'; sessionId?: string; threadId?: string; cwd?: string; model?: string }
   | { type: 'text'; delta: string }
@@ -51,6 +58,8 @@ export interface AgentRunOptions {
 export interface AgentRun {
   readonly runId: string;
   readonly events: AsyncIterable<AgentEvent>;
+  /** Available after a successful Codex turn; reads optional metadata on demand. */
+  getCodexRunSummary?(finalText?: string): Promise<CodexRunSummary | undefined>;
   stop(): Promise<void>;
   /**
    * Wait up to `timeoutMs` for the agent process to exit on its own.

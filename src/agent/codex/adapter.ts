@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { SandboxMode } from '../../config/profile-schema';
 import { log } from '../../core/logger';
 import { mergeProcessEnv, spawnProcess, type SpawnedProcessByStdio } from '../../platform/spawn';
@@ -14,9 +15,11 @@ import type {
   AgentEvent,
   AgentRun,
   AgentRunOptions,
+  CodexRunSummary,
 } from '../types';
 import { buildCodexArgs } from './argv';
 import { CodexJsonlTranslator, type CodexFinishReason } from './jsonl';
+import { readCodexTurnMetadata } from './turn-metadata';
 
 export interface CodexAdapterOptions {
   binary: string;
@@ -108,9 +111,13 @@ export class CodexAdapter implements AgentAdapter {
     } else if (!this.inheritCodexHome) {
       envOverrides.CODEX_HOME = join(this.profileStateDir, 'codex-home');
     }
+    const env = mergeProcessEnv(process.env, envOverrides);
+    const codexHome = resolve(opts.cwd, env.CODEX_HOME || join(homedir(), '.codex'));
+    const startedAt = Date.now();
+    const startedAtMonotonic = performance.now();
     const child = spawnProcess(this.binary, args, {
       cwd: opts.cwd,
-      env: mergeProcessEnv(process.env, envOverrides),
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
     }) as CodexChild;
 
@@ -156,10 +163,34 @@ export class CodexAdapter implements AgentAdapter {
     child.stdin.end(prefixBridgeSystemPrompt(opts.prompt, this.botIdentity), 'utf8');
 
     const stopGraceMs = opts.stopGraceMs ?? this.defaultStopGraceMs;
+    let completion: {
+      threadId?: string;
+      completedAt: number;
+      durationMs: number;
+      toolCalls: number;
+    } | undefined;
 
     return {
       runId: opts.runId,
-      events: createEventStream(child, stderrChunks, () => runtimeError, () => stopReason),
+      events: createEventStream(
+        child, stderrChunks, () => runtimeError, () => stopReason,
+        (threadId, toolCalls) => {
+          completion = {
+            threadId,
+            completedAt: Date.now(),
+            durationMs: performance.now() - startedAtMonotonic,
+            toolCalls,
+          };
+        },
+      ),
+      async getCodexRunSummary(finalText?: string): Promise<CodexRunSummary | undefined> {
+        if (!completion) return undefined;
+        const { threadId, completedAt, durationMs, toolCalls } = completion;
+        const metadata = await readCodexTurnMetadata(codexHome, threadId, {
+          startedAt, completedAt, finalText,
+        });
+        return { durationMs, toolCalls, ...metadata };
+      },
       async stop() {
         if (child.exitCode !== null || child.signalCode !== null) return;
         stopReason = 'interrupted';
@@ -208,6 +239,7 @@ async function* createEventStream(
   stderrChunks: Buffer[],
   getError: () => Error | null,
   getStopReason: () => CodexFinishReason | undefined,
+  recordCompletion: (threadId: string | undefined, toolCalls: number) => void,
 ): AsyncGenerator<AgentEvent> {
   const translator = new CodexJsonlTranslator();
   if (!child.pid) {
@@ -240,7 +272,12 @@ async function* createEventStream(
       } catch {
         continue;
       }
-      yield* translator.translate(parsed);
+      const events = translator.translate(parsed);
+      const lastEvent = events.at(-1);
+      if (lastEvent?.type === 'done' && lastEvent.terminationReason === 'normal') {
+        recordCompletion(lastEvent.threadId, translator.toolCallCount());
+      }
+      yield* events;
     }
   } finally {
     if (silentExitTimer) clearTimeout(silentExitTimer);

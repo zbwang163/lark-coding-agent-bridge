@@ -1111,6 +1111,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
           idleTimeoutMs,
           recordSession,
           async () => {},
+          replyMode,
         );
         await cotDone;
         if (cotPublisher.degradedReason) {
@@ -1138,6 +1139,8 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
 
     if (replyMode === 'card') {
       let latestState: RunState = initialState;
+      // This stream shows progress. Codex sends its final answer in a separate card.
+      const progressCardRenderOptions = { ...cardRenderOptions, hideRunSummary: true };
       let producerStarted = false;
       let cardCtrl:
         | { update(next: object | ((current: object) => object)): Promise<void> }
@@ -1152,7 +1155,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
                 producerStarted = true;
                 if (progress.abandoned()) return;
                 cardCtrl = ctrl;
-                await ctrl.update(renderCard(filterForPrefs(latestState), cardRenderOptions));
+                await ctrl.update(renderCard(filterForPrefs(latestState), progressCardRenderOptions));
                 await renderDone;
               },
             },
@@ -1170,7 +1173,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
           latestState = state;
           if (shouldOpenProgressStream(filterForPrefs(state))) progress.ensureOpen();
           if (cardCtrl) {
-            await cardCtrl.update(renderCard(filterForPrefs(state), cardRenderOptions));
+            await cardCtrl.update(renderCard(filterForPrefs(state), progressCardRenderOptions));
           }
         },
       );
@@ -1238,6 +1241,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
             await markdownCtrl.setContent(renderText(filterForPrefs(state)));
           }
         },
+        replyMode,
       );
       try {
         await awaitRenderAwareStream({
@@ -1280,6 +1284,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
         idleTimeoutMs,
         recordSession,
         async () => {},
+        replyMode,
       );
       await sendFinalReply({
         channel,
@@ -1566,6 +1571,7 @@ async function processAgentStream(
   idleTimeoutMs: number | undefined,
   recordSession: (event: AgentEvent) => void,
   flush: (state: RunState) => Promise<void>,
+  replyMode: ReturnType<typeof getMessageReplyMode> = 'card',
 ): Promise<RunState> {
   const runStart = Date.now();
   let state: RunState = initialState;
@@ -1672,6 +1678,10 @@ async function processAgentStream(
   }
   log.info('card', 'final', { scope, terminal: state.terminal, interrupted: handle.interrupted });
   reportMetric('run_e2e_ms', Date.now() - runStart, { terminal: state.terminal });
+  if (replyMode === 'card' && state.terminal === 'done') {
+    const summary = await handle.run.getCodexRunSummary?.(state.finalText);
+    if (summary) state = { ...state, codexSummary: summary };
+  }
   await flush(state);
   if (handle.interrupted) {
     await handle.run.stop();

@@ -49,8 +49,12 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
     elements.push(noteMd('_（未返回内容）_'));
   }
 
-  if (state.terminal === 'done' && state.codexSummary && !options.hideRunSummary) {
-    elements.push(noteMd(formatRunSummary(state.codexSummary)));
+  const runSummary = state.terminal === 'done' && !options.hideRunSummary ? state.codexSummary : undefined;
+  if (runSummary) {
+    elements.push({
+      tag: 'div',
+      text: { tag: 'plain_text', content: formatRunSummary(runSummary), text_size: 'run_summary' },
+    });
   }
   if (state.terminal === 'running') {
     if (state.footer) elements.push(footerStatus(state.footer));
@@ -64,6 +68,9 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
     config: {
       streaming_mode: state.terminal === 'running',
       summary: { content: summaryText(state) },
+      ...(runSummary && {
+        style: { text_size: { run_summary: { default: 'x-small', pc: 'x-small', mobile: 'x-small' } } },
+      }),
     },
     body: { elements },
   });
@@ -201,7 +208,7 @@ function formatRunSummary(summary: CodexRunSummary): string {
   const minutes = Math.floor(seconds / 60);
   const duration = minutes === 0 ? `${seconds}s` : `${minutes}m${seconds % 60}s`;
   const parts = [`工具 #${summary.toolCalls}`, duration];
-  if (summary.model) parts.push(`\`${summary.model}\``);
+  if (summary.model) parts.push(summary.model);
   if (summary.reasoningEffort) {
     const label = REASONING_EFFORT_LABELS.get(summary.reasoningEffort) ?? summary.reasoningEffort;
     parts.push(`思考：${label}`);

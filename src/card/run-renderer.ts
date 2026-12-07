@@ -1,3 +1,4 @@
+import type { CodexRunSummary } from '../agent/types';
 import { deepMaskEmails } from './mask-email';
 import type { Block, FooterStatus, RunState, ToolEntry } from './run-state';
 import { toolBodyMd, toolHeaderText } from './tool-render';
@@ -16,6 +17,7 @@ interface TextGroup {
 type Group = ToolGroup | TextGroup;
 
 export interface RunCardRenderOptions {
+  hideRunSummary?: boolean;
   signCallback?: (action: string) => string;
 }
 
@@ -47,6 +49,13 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
     elements.push(noteMd('_（未返回内容）_'));
   }
 
+  const runSummary = state.terminal === 'done' && !options.hideRunSummary ? state.codexSummary : undefined;
+  if (runSummary) {
+    elements.push({
+      tag: 'div',
+      text: { tag: 'plain_text', content: formatRunSummary(runSummary), text_size: 'run_summary' },
+    });
+  }
   if (state.terminal === 'running') {
     if (state.footer) elements.push(footerStatus(state.footer));
     elements.push(stopButton(options));
@@ -59,6 +68,9 @@ export function renderCard(state: RunState, options: RunCardRenderOptions = {}):
     config: {
       streaming_mode: state.terminal === 'running',
       summary: { content: summaryText(state) },
+      ...(runSummary && {
+        style: { text_size: { run_summary: { default: 'x-small', pc: 'x-small', mobile: 'x-small' } } },
+      }),
     },
     body: { elements },
   });
@@ -178,6 +190,30 @@ function markdown(content: string): object {
 
 function noteMd(content: string): object {
   return { tag: 'markdown', content, text_size: 'notation' };
+}
+
+const REASONING_EFFORT_LABELS = new Map([
+  ['none', '无'],
+  ['minimal', '最低'],
+  ['low', '低'],
+  ['medium', '中'],
+  ['high', '高'],
+  ['xhigh', '很高'],
+  ['max', '最高'],
+  ['ultra', '超高'],
+]);
+
+function formatRunSummary(summary: CodexRunSummary): string {
+  const seconds = Math.floor(summary.durationMs / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const duration = minutes === 0 ? `${seconds}s` : `${minutes}m${seconds % 60}s`;
+  const parts = [`工具 #${summary.toolCalls}`, duration];
+  if (summary.model) parts.push(summary.model);
+  if (summary.reasoningEffort) {
+    const label = REASONING_EFFORT_LABELS.get(summary.reasoningEffort) ?? summary.reasoningEffort;
+    parts.push(`思考：${label}`);
+  }
+  return parts.join(' · ');
 }
 
 function stopButton(options: RunCardRenderOptions): object {

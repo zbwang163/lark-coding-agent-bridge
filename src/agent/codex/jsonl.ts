@@ -8,7 +8,17 @@ export interface ProtocolDriftState {
   anomalies: number;
 }
 
+const TOOL_ITEM_TYPES = new Set([
+  'command_execution',
+  'mcp_tool_call',
+  'dynamic_tool_call',
+  'collab_tool_call',
+  'file_change',
+  'web_search',
+]);
+
 export class CodexJsonlTranslator {
+  private readonly toolItemIds = new Set<string>();
   private threadId: string | undefined;
   private terminal = false;
   private lastNonTerminalError: string | undefined;
@@ -32,9 +42,14 @@ export class CodexJsonlTranslator {
       case 'turn.started':
         return [];
       case 'item.started':
+        this.recordToolItem(raw);
         return this.prependPendingText(this.translateItemStarted(raw));
       case 'item.completed':
+        this.recordToolItem(raw);
         return this.translateItemCompleted(raw);
+      case 'item.updated':
+        this.recordToolItem(raw);
+        return [];
       case 'agent_message':
         return this.translateAgentMessage(raw);
       case 'turn.completed':
@@ -84,6 +99,17 @@ export class CodexJsonlTranslator {
 
   terminalEmitted(): boolean {
     return this.terminal;
+  }
+
+  toolCallCount(): number {
+    return this.toolItemIds.size;
+  }
+
+  private recordToolItem(raw: Record<string, unknown>): void {
+    const item = recordValue(raw.item);
+    if (!item || typeof item.type !== 'string' || !TOOL_ITEM_TYPES.has(item.type)) return;
+    const id = stringValue(item.id);
+    if (id) this.toolItemIds.add(id);
   }
 
   private translateThreadStarted(raw: Record<string, unknown>): AgentEvent[] {

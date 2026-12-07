@@ -1,4 +1,4 @@
-import type { AgentEvent } from '../agent/types';
+import type { AgentEvent, CodexRunSummary } from '../agent/types';
 
 export type ToolStatus = 'running' | 'done' | 'error';
 
@@ -20,6 +20,7 @@ export type Terminal = 'running' | 'done' | 'interrupted' | 'error' | 'idle_time
 export interface RunState {
   blocks: Block[];
   finalText?: string;
+  codexSummary?: CodexRunSummary;
   reasoning: { content: string; active: boolean };
   footer: FooterStatus;
   terminal: Terminal;
